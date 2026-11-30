@@ -1,8 +1,14 @@
 import Foundation
+import GRDB
 
 /// A history database that can't be opened is set aside rather than deleted: the user
 /// may want the old transcripts back, and the next launch must not fail on it again.
 public enum HistoryRecovery {
+    /// True only when SQLite reported a corrupt or non-database file (not transient `SQLITE_BUSY`).
+    public static func isCorruption(_ error: Error) -> Bool {
+        guard let dbError = error as? DatabaseError else { return false }
+        return dbError.resultCode == .SQLITE_CORRUPT || dbError.resultCode == .SQLITE_NOTADB
+    }
     /// SQLite's companion files, named by appending these to the database's path.
     static let sidecarSuffixes = ["-wal", "-shm", "-journal"]
 
@@ -30,14 +36,22 @@ public enum HistoryRecovery {
             base = "\(stem)-\(n)"
             n += 1
         }
-        var moved: [URL] = []
-        for suffix in sidecarSuffixes + [""] {
-            let source = URL(fileURLWithPath: url.path + suffix)
-            guard fm.fileExists(atPath: source.path) else { continue }
-            let target = dir.appendingPathComponent(base + suffix)
-            try fm.moveItem(at: source, to: target)
-            moved.append(target)
+        var moved: [(source: URL, target: URL)] = []
+        do {
+            for suffix in sidecarSuffixes + [""] {
+                let source = URL(fileURLWithPath: url.path + suffix)
+                guard fm.fileExists(atPath: source.path) else { continue }
+                let target = dir.appendingPathComponent(base + suffix)
+                try fm.moveItem(at: source, to: target)
+                moved.append((source, target))
+            }
+        } catch {
+            // Roll back any sidecars already moved so the DB isn't split from its WAL.
+            for pair in moved.reversed() {
+                try? fm.moveItem(at: pair.target, to: pair.source)
+            }
+            throw error
         }
-        return moved
+        return moved.map(\.target)
     }
 }

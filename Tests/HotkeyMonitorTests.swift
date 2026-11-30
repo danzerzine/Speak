@@ -138,6 +138,13 @@ final class HotkeyMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.handle(event: typed, type: .keyDown))
         XCTAssertEqual(events, [.startHold])
     }
+
+    func test_modifierBindings_resolvePhysicalKeyCodesForHIDPoll() {
+        XCTAssertEqual(HotkeyBinding.rightOption.physicalKeyCode, CGKeyCode(kVK_RightOption))
+        XCTAssertEqual(HotkeyBinding.rightCommand.physicalKeyCode, CGKeyCode(kVK_RightCommand))
+        XCTAssertNotEqual(HotkeyBinding.rightOption.physicalKeyCode, 0)
+        XCTAssertEqual(HotkeyBinding.key(keyCode: 49, mods: 0x00080000).physicalKeyCode, 49)
+    }
 }
 
 final class TextInserterTests: XCTestCase {

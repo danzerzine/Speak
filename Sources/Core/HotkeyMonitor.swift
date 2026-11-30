@@ -200,8 +200,9 @@ public final class HotkeyMonitor {
 
     private func checkKeyStillDown() {
         guard let binding = holdBinding else { pollTimer?.invalidate(); pollTimer = nil; return }
-        if !isKeyDown(CGKeyCode(binding.keyCode)) {
-            pttLog("HotkeyMonitor: key-up missed for keyCode=\(binding.keyCode) — ending hold")
+        guard let code = binding.physicalKeyCode else { return }
+        if !isKeyDown(code) {
+            pttLog("HotkeyMonitor: key-up missed for keyCode=\(code) — ending hold")
             endOrCancel()
         }
     }

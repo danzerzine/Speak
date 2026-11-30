@@ -63,7 +63,7 @@ public enum TranscriptionFailure: Error, Equatable {
         switch self {
         case .whisperModelNotReady: return "Still loading, or download it in Settings → Recognition"
         case .localEngineFailed:    return "Audio is kept. Retry from the menu"
-        case .noAudioCaptured:      return "Check the microphone in Settings → Audio"
+        case .noAudioCaptured:      return "Check the microphone in Settings → Recognition"
         case .missingAPIKey:        return "Audio is kept. Add the key in Settings → Recognition"
         case .invalidAPIKey:        return "Audio is kept. Check the key in Settings → Recognition"
         // A key without billing runs on the free tier: a couple dozen requests a day.

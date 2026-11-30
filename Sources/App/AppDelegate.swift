@@ -195,8 +195,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             return try HistoryStore(url: url)
         } catch {
-            pttLog("Failed to open history DB (\(error)) — moving aside and starting fresh")
-            _ = try? HistoryRecovery.moveAside(url)
+            guard HistoryRecovery.isCorruption(error) else { throw error }
+            pttLog("History DB is corrupt (\(error)) — moving aside and starting fresh")
+            _ = try HistoryRecovery.moveAside(url)
             return try HistoryStore(url: url)
         }
     }
@@ -496,9 +497,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if current { status.phase = .idle }
         switch outcome {
         case .failed(let failure):
-            failedSamples = samples
-            popoverVM.failedDictation = .init(title: failure.title, seconds: samples.count / 16_000)
-            status.lastDictationFailed = true
+            if !samples.isEmpty {
+                failedSamples = samples
+                popoverVM.failedDictation = .init(title: failure.title, seconds: samples.count / 16_000)
+                status.lastDictationFailed = true
+            }
         case .empty:
             break // silence: keep any earlier failure available for retry
         default:

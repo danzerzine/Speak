@@ -19,6 +19,27 @@ public struct HotkeyBinding: Codable, Equatable, Sendable {
     public static let rightOption  = HotkeyBinding(kind: .modifier, deviceBit: 0x40, keyCode: 0, mods: 0x00080000, label: "Right Option")
     public static let rightCommand = HotkeyBinding(kind: .modifier, deviceBit: 0x10, keyCode: 0, mods: 0x00100000, label: "Right Command")
 
+    /// Physical virtual keycode for HID polling (`CGEventSource.keyState`).
+    /// Modifier bindings store `keyCode == 0` and identify their key by `deviceBit`.
+    public var physicalKeyCode: CGKeyCode? {
+        switch kind {
+        case .key:
+            return CGKeyCode(keyCode)
+        case .modifier:
+            switch deviceBit {
+            case 0x01:   return CGKeyCode(kVK_Control)
+            case 0x02:   return CGKeyCode(kVK_Shift)
+            case 0x04:   return CGKeyCode(kVK_RightShift)
+            case 0x08:   return CGKeyCode(kVK_Command)
+            case 0x10:   return CGKeyCode(kVK_RightCommand)
+            case 0x20:   return CGKeyCode(kVK_Option)
+            case 0x40:   return CGKeyCode(kVK_RightOption)
+            case 0x2000: return CGKeyCode(kVK_RightControl)
+            default:     return nil
+            }
+        }
+    }
+
     /// Create a `.modifier` binding from a single newly-set device bit.
     public static func modifier(deviceBit: UInt64) -> HotkeyBinding? {
         switch deviceBit {
