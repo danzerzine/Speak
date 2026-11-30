@@ -4,6 +4,16 @@
     <title>Speak!</title>
     <link>https://danzerzine.github.io/Speak/</link>
     <item>
+      <title>Speak! 0.3.7</title>
+      <pubDate>Mon, 30 Nov 2026 12:28:06 GMT</pubDate>
+      <sparkle:version>201</sparkle:version>
+      <sparkle:shortVersionString>0.3.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/danzerzine/Speak/releases/tag/v0.3.7</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<ul><li>More reliable recording on multichannel audio interfaces, with safer mute handling and recovery from audio stalls</li><li>Keychain access for Gemini now runs off the main thread, with clearer timeout, upload-limit, and blocked-response messages</li><li>Loud clicks no longer trim speech, Clear History scrubs deleted text from disk, and corrupted history or dictionary files recover safely</li><li>Improved hotkey reliability (recovers from missed key-up), safer model downloads, and single-instance launch</li></ul>]]></description>
+      <enclosure url="https://github.com/danzerzine/Speak/releases/download/v0.3.7/Speak-0.3.7.dmg" sparkle:edSignature="moswsZ0B9LExYc7E3lQKVk21LltNc/MnuPQA5JQ4pPuHkK+l4cWa7N21beslXy6I0JkHhj+e7h0MFF+aMeGpDA==" length="17653775" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Speak! 0.3.6</title>
       <pubDate>Fri, 30 Oct 2026 09:30:37 GMT</pubDate>
       <sparkle:version>190</sparkle:version>
