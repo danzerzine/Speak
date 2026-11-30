@@ -149,7 +149,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A fresh install loads nothing until onboarding picks an engine; Gemini
         // never needs the ~1.5 GB Whisper model in memory.
         if prefs.engineChosen, prefs.engine == .whisper {
-            loadModel(prefs.modelID)
+            if ModelManager.shared.locateModel(prefs.modelID) != nil {
+                loadModel(prefs.modelID)
+            } else {
+                pttLog("Model \(prefs.modelID.shortLabel) not downloaded — waiting for a download in Preferences")
+            }
         } else if prefs.engineChosen, prefs.engine == .gemini {
             prefs.warmGeminiAPIKey()
         }

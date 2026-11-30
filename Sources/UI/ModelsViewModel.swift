@@ -24,14 +24,24 @@ final class ModelsViewModel {
         isLocated(id) ? "Downloaded" : "Not downloaded"
     }
 
+    init() {
+        ModelManager.shared.downloads.onChange = { [weak self] in self?.syncDownloads() }
+        syncDownloads()
+    }
+
+    private func syncDownloads() {
+        let downloads = ModelManager.shared.downloads
+        let latest = downloads.running.last
+        downloading = latest != nil
+        progress = latest.flatMap(downloads.progress(of:)) ?? 0
+    }
+
     func download(_ id: WhisperModelID) async {
-        downloading = true
-        progress = 0
-        defer { downloading = false }
+        // One model at a time; asking again for the one downloading joins it.
+        if let running = ModelManager.shared.downloads.running.first, running != id { return }
         do {
-            _ = try await ModelManager.shared.download(id) { [weak self] p in
-                Task { @MainActor in self?.progress = p }
-            }
+            _ = try await ModelManager.shared.download(id) { _ in }
+            locatedRevision += 1
             onDownloaded?(id)
         } catch {
             pttLog("Model download failed: \(error)")
