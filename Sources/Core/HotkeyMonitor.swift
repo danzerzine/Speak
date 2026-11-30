@@ -19,6 +19,11 @@ public final class HotkeyMonitor {
     private var holdBinding: HotkeyBinding?
     /// Copy of the keyDown a `.key` hold swallowed; re-posted if the press turns out to be a tap.
     private var swallowedKeyDown: CGEvent?
+    /// Polls physical HID key state while a hold is active so a lost key-up (sleep, secure input)
+    /// ends the hold instead of recording forever.
+    private var pollTimer: Timer?
+    var isKeyDown: (CGKeyCode) -> Bool = { CGEventSource.keyState(.hidSystemState, key: $0) }
+    var pollInterval: TimeInterval = 0.25
 
     /// Marks events this monitor re-posts (and the text TextInserter types) so the tap lets them through.
     nonisolated static let repostMarker: Int64 = 0x48534B /* "HSK" */
@@ -155,6 +160,10 @@ public final class HotkeyMonitor {
         let flags = event.flags.rawValue
         let currentMods = flags & HotkeyBinding.allGeneralMods
         if type == .keyDown {
+            // Swallow key-repeat while this `.key` hold is active, even if modifiers changed.
+            if holdBinding == binding, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 {
+                return true
+            }
             guard currentMods == binding.mods else { return false }
             if holdStartedAt == nil {
                 beginHold(binding)
@@ -181,6 +190,20 @@ public final class HotkeyMonitor {
         holdStartedAt = Date()
         holdBinding = binding
         events.send(.startHold)
+        if pollInterval > 0 {
+            pollTimer?.invalidate()
+            pollTimer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.checkKeyStillDown() }
+            }
+        }
+    }
+
+    private func checkKeyStillDown() {
+        guard let binding = holdBinding else { pollTimer?.invalidate(); pollTimer = nil; return }
+        if !isKeyDown(CGKeyCode(binding.keyCode)) {
+            pttLog("HotkeyMonitor: key-up missed for keyCode=\(binding.keyCode) — ending hold")
+            endOrCancel()
+        }
     }
 
     /// Returns true if the hold was long enough to count as a dictation.
@@ -201,6 +224,8 @@ public final class HotkeyMonitor {
     }
 
     private func resetHold() {
+        pollTimer?.invalidate()
+        pollTimer = nil
         holdStartedAt = nil
         holdBinding = nil
         swallowedKeyDown = nil

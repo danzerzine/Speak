@@ -65,18 +65,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let env = ProcessInfo.processInfo.environment
+        if env["SPEAK_SNAPSHOT"] == nil, env["SPEAK_AUDIO_STRESS"] == nil, env["HOLDSPEAK_CHECK_FILES"] == nil,
+           let bundleID = Bundle.main.bundleIdentifier {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            let cur = NSRunningApplication.current
+            let me = SingleInstance.Instance(pid: cur.processIdentifier, launchDate: cur.launchDate)
+            let others = running.map { SingleInstance.Instance(pid: $0.processIdentifier, launchDate: $0.launchDate) }
+            if let existing = SingleInstance.instanceToYieldTo(me: me, others: others) {
+                pttLog("Another instance (pid=\(existing.pid)) is already running — quitting")
+                running.first { $0.processIdentifier == existing.pid }?.activate(options: [])
+                NSApp.terminate(nil)
+                return
+            }
+        }
         NSApp.setActivationPolicy(.accessory)
         Self.migrateFromHoldSpeak()
         PreferencesStore.shared.migrateRedesignDefaults()
         PreferencesStore.shared.applyAppearance()
 
         // SPEAK_SNAPSHOT + SPEAK_DEMO: README screenshots from a throwaway history, never the real one.
-        let env = ProcessInfo.processInfo.environment
         let demo = env["SPEAK_SNAPSHOT"] != nil && env["SPEAK_DEMO"] != nil
         do {
-            store = try demo ? SnapshotRunner.demoStore() : HistoryStore(url: HistoryStore.defaultURL())
+            store = try demo ? SnapshotRunner.demoStore() : openHistoryStoreWithRecovery()
         } catch {
-            pttLog("Failed to open history DB: \(error)")
+            pttLog("Failed to open history DB even after recovery: \(error)")
             NSApp.terminate(nil)
             return
         }
@@ -172,6 +185,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppUpdater.shared.start()
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPreferences()
+        return true
+    }
+
+    private func openHistoryStoreWithRecovery() throws -> HistoryStore {
+        let url = HistoryStore.defaultURL()
+        do {
+            return try HistoryStore(url: url)
+        } catch {
+            pttLog("Failed to open history DB (\(error)) — moving aside and starting fresh")
+            _ = try? HistoryRecovery.moveAside(url)
+            return try HistoryStore(url: url)
+        }
+    }
+
     private func handlePermissionsAndStart() {
         hotkey.start()
         // Input Monitoring isn't required to start: the event tap runs on Accessibility.
@@ -199,10 +228,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = true
+        win.isReleasedWhenClosed = false
         win.center()
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         onboardingWin = win
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: win, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.onboardingWin === win else { return }
+                self.onboardingWin = nil
+                self.hotkey.start()
+            }
+        }
     }
 
     private func chooseEngine(_ kind: TranscriptionEngineKind) {
@@ -343,6 +382,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if case AudioRecorderError.stalled = error {
                     self.showMessage(.error, "Microphone not responding",
                                      "Audio was reset. Hold the key and try again", seconds: 4)
+                } else if case AudioRecorderError.noInputDevice = error {
+                    self.showMessage(.error, "No microphone found",
+                                     "Connect a microphone and try again", seconds: 4)
                 } else if wasRecording {
                     self.showMessage(.error, "Microphone stopped",
                                      "The recording was lost. Hold the key and try again", seconds: 4)

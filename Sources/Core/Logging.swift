@@ -3,7 +3,12 @@ import Foundation
 /// Serialises all file writes. pttLog is called from the audio tap thread,
 /// the main thread and background tasks, so the handle is only ever touched here.
 private let logQueue = DispatchQueue(label: "com.timmal.holdspeak.log", qos: .utility)
-private let logPath = AppPaths.logFile
+private let logPath: String = {
+    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("speak-tests.log").path
+    }
+    return AppPaths.logFile
+}()
 private let logMaxBytes: UInt64 = 2 * 1024 * 1024
 /// Opened lazily on logQueue; nil until the first write (or after a failed open).
 nonisolated(unsafe) private var logHandle: FileHandle?

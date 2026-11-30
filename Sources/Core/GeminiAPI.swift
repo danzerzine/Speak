@@ -26,6 +26,8 @@ public enum TranscriptionFailure: Error, Equatable {
     case whisperModelNotReady
     /// The on-device model threw (CoreML error, memory pressure…), not silence.
     case localEngineFailed
+    /// A held take ended with zero captured audio samples.
+    case noAudioCaptured
     case missingAPIKey
     case invalidAPIKey
     case quotaExceeded(daily: Bool, retryAfterSeconds: Int?)
@@ -43,6 +45,7 @@ public enum TranscriptionFailure: Error, Equatable {
         switch self {
         case .whisperModelNotReady:  return "Local model not ready"
         case .localEngineFailed:     return "Local model failed"
+        case .noAudioCaptured:       return "No audio captured"
         case .missingAPIKey:         return "No Gemini API key"
         case .invalidAPIKey:         return "Gemini rejected the API key"
         case .quotaExceeded(let daily, _):
@@ -60,6 +63,7 @@ public enum TranscriptionFailure: Error, Equatable {
         switch self {
         case .whisperModelNotReady: return "Still loading, or download it in Settings → Recognition"
         case .localEngineFailed:    return "Audio is kept. Retry from the menu"
+        case .noAudioCaptured:      return "Check the microphone in Settings → Audio"
         case .missingAPIKey:        return "Audio is kept. Add the key in Settings → Recognition"
         case .invalidAPIKey:        return "Audio is kept. Check the key in Settings → Recognition"
         // A key without billing runs on the free tier: a couple dozen requests a day.
