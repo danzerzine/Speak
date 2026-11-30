@@ -19,6 +19,19 @@ public enum TextCleaner {
         pattern: #"[\[\(]\s*[\p{L}_]+\s*[\]\)]"#,
         replacement: "", options: [])
 
+    /// Where a repeat has to start/end to count as one: not inside a longer word
+    /// ("в вагоне", "8 800"), not at the head of a hyphenated one ("что что-то"),
+    /// and not across a decimal point/comma ("1.5 кг 5 кг", "test at 2 test at 2.5").
+    private static let repeatStart = #"(?<![\p{L}\p{N}]|\p{N}[.,])"#
+    private static let repeatEnd = #"(?![\p{L}\p{N}]|[-\x{2010}\x{2011}][\p{L}\p{N}]|[.,]\p{N})"#
+
+    /// Two to five words, at least one of them with a letter. Single words are left
+    /// out ("да да", "very very good"), and runs of bare numbers ("12 34 12 34") are data.
+    private static let repeatablePhrase: String = (0...4).map { leadingNumbers in
+        let minTrailing = leadingNumbers == 0 ? 1 : 0
+        return #"(?:\p{N}+\s+){\#(leadingNumbers)}\p{N}*\p{L}[\p{L}\p{N}]*(?:\s+[\p{L}\p{N}]+){\#(minTrailing),\#(4 - leadingNumbers)}"#
+    }.joined(separator: "|")
+
     /// Compiled once; NSRegularExpression is safe to share across threads.
     /// Repeats must end on a word boundary: without it "в вагоне" read as a
     /// repeated "в", and "8 800" as a repeated "8".
@@ -27,11 +40,11 @@ public enum TextCleaner {
         Rule(pattern: #"\b(э{3,}|м{3,}|эм{2,}|um{2,}|uh{2,}|uhm+)\b"#,
              replacement: "", options: [.caseInsensitive]),
         // The same word 3+ times in a row (Whisper stutter). Letters only: "35 35 35" is a number.
-        Rule(pattern: #"(?<![\p{L}\p{N}])(\p{L}+)(?:\s+\1(?![\p{L}\p{N}])){2,}"#,
+        Rule(pattern: repeatStart + #"(\p{L}+)(?:\s+\1"# + repeatEnd + #"){2,}"#,
              replacement: "$1", options: [.caseInsensitive]),
         // The same phrase of 2-5 words repeated (Whisper loop). Single words are left
         // alone: "да да", "very very good" are speech.
-        Rule(pattern: #"(?<![\p{L}\p{N}])(\p{L}+(?:\s+\p{L}+){1,4}[.!?]?)(?:\s+\1(?![\p{L}\p{N}])){1,}"#,
+        Rule(pattern: repeatStart + #"((?:"# + repeatablePhrase + #")[.!?]?)(?:\s+\1"# + repeatEnd + #"){1,}"#,
              replacement: "$1", options: [.caseInsensitive]),
         // Collapse whitespace
         Rule(pattern: #"\s+"#, replacement: " ", options: []),

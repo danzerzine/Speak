@@ -62,7 +62,11 @@ public enum InsertionPolicy {
         switch f.focus {
         case .element(let role, let subrole):
             // Cocoa and Chromium password fields are AXTextField with this subrole.
-            return TextInserter.isSecureField(role: role, subrole: subrole) ? .skipSecureField : .typeIntoFocused
+            if TextInserter.isSecureField(role: role, subrole: subrole) { return .skipSecureField }
+            // Nothing readable about the element (e.g. both reads timed out): trust secure
+            // input. A readable non-secure role still wins, since some apps leave it on.
+            if role == nil, subrole == nil, f.secureInput { return .skipSecureField }
+            return .typeIntoFocused
         case .failed(.apiDisabled):
             return .noFocus
         case .failed:
@@ -94,6 +98,13 @@ public enum TextInserter {
     public static func insert(_ text: String) async -> InsertionResult {
         guard !text.isEmpty else { return .noFocus }
 
+        // insert runs on the main thread, which also runs the keyboard event tap: every AX
+        // round trip below must be bounded. The timeout cannot be set per element on the
+        // system-wide object; setting it there changes this process's default, which every
+        // element without its own timeout uses. TextInserter is the only AX client here.
+        let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, appMessagingTimeout)
+
         let running = NSWorkspace.shared.frontmostApplication
         let appElement = running.map { AXUIElementCreateApplication($0.processIdentifier) }
         if let appElement { AXUIElementSetMessagingTimeout(appElement, appMessagingTimeout) }
@@ -102,7 +113,7 @@ public enum TextInserter {
         // System-wide first: it also sees non-activating panels (Spotlight, Raycast) that
         // aren't the frontmost app.
         var via = "system-wide"
-        var (element, focus) = queryFocus(AXUIElementCreateSystemWide())
+        var (element, focus) = queryFocus(systemWide)
         var axErrors = [focus.errorName].compactMap { $0 }.map { "system-wide:\($0)" }
         if element == nil, let appElement {
             via = "app"
@@ -151,7 +162,10 @@ public enum TextInserter {
                 type(text)
                 return .typedBlind
             case .skipSecureField:
-                pttLog("insert: secure field app=\(bundle) via=\(element == nil ? "secure input" : via)")
+                let skipVia = element == nil ? "secure input"
+                    : facts.focus == .element(role: nil, subrole: nil) ? "\(via), role unreadable, secure input"
+                    : via
+                pttLog("insert: secure field app=\(bundle) via=\(skipVia)")
                 return .skippedSecureField
             case .noFocus:
                 pttLog("insert: noFocus app=\(bundle) ax=\(axErrors.joined(separator: ",")) "
@@ -169,6 +183,9 @@ public enum TextInserter {
             return (nil, .failed(status == .success ? .noValue : status))
         }
         let element = focusedObj as! AXUIElement
+        // A returned element doesn't inherit its root's timeout; set it explicitly so the
+        // bound holds even if the process default is ever reset.
+        AXUIElementSetMessagingTimeout(element, appMessagingTimeout)
         var role: AnyObject?, subrole: AnyObject?
         AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
         AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
@@ -185,6 +202,9 @@ public enum TextInserter {
         let source = CGEventSource(stateID: .hidSystemState)
         let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
         let up   = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+        // Virtual key 0 is "A": inherited Fn from the hotkey would make it Fn+A (Show Dock).
+        down?.flags = []
+        up?.flags = []
         let utf16 = Array(text.utf16)
         utf16.withUnsafeBufferPointer { buf in
             down?.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)

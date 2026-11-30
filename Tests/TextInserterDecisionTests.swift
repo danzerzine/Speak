@@ -25,6 +25,15 @@ final class TextInserterDecisionTests: XCTestCase {
                        .skipSecureField)
     }
 
+    func test_unreadableElement_withSecureInput_isSkipped() {
+        let unreadable = InsertionFacts.Focus.element(role: nil, subrole: nil)
+        XCTAssertEqual(action(facts(focus: unreadable, app: native, secureInput: true)), .skipSecureField)
+        XCTAssertEqual(action(facts(focus: unreadable, app: native, secureInput: false)), .typeIntoFocused)
+        // A readable non-secure role wins over secure input; some apps leave it on.
+        XCTAssertEqual(action(facts(focus: .element(role: "AXTextField", subrole: nil), app: native, secureInput: true)),
+                       .typeIntoFocused)
+    }
+
     func test_notTrusted_isNoFocus_evenWithAnApp() {
         XCTAssertEqual(action(facts(trusted: false, focus: .failed(.apiDisabled), app: native)), .noFocus)
         XCTAssertEqual(action(facts(trusted: false, focus: .failed(.apiDisabled), app: electron)), .noFocus)
@@ -39,6 +48,17 @@ final class TextInserterDecisionTests: XCTestCase {
     func test_nativeAppWithoutFocus_typesBlind_noManualAccessibility() {
         XCTAssertEqual(action(facts(focus: .failed(.noValue), app: native)), .typeBlind)
         XCTAssertEqual(action(facts(focus: .failed(.cannotComplete), app: native)), .typeBlind)
+    }
+
+    /// An AX timeout (hung or slow target) reports .cannotComplete and takes the same
+    /// fallbacks as any other non-.apiDisabled failure.
+    func test_axTimeout_fallsThroughLikeAnyFocusFailure() {
+        let timedOut = InsertionFacts.Focus.failed(.cannotComplete)
+        XCTAssertEqual(action(facts(focus: timedOut, app: native)), .typeBlind)
+        XCTAssertEqual(action(facts(focus: timedOut, app: electron)), .enableManualAccessibility)
+        XCTAssertEqual(action(facts(focus: timedOut, app: electron, tried: true)), .typeBlind)
+        XCTAssertEqual(action(facts(focus: timedOut, app: native, secureInput: true)), .skipSecureField)
+        XCTAssertEqual(action(facts(focus: timedOut, app: nil)), .noFocus)
     }
 
     func test_blind_withSecureInput_isSkipped() {

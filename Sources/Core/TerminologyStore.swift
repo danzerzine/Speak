@@ -105,42 +105,64 @@ public final class TerminologyStore: ObservableObject {
 
     public func entries(for language: String) -> [TerminologyEntry] {
         if let cached = cache[language] { return cached }
-        let loaded = loadFromDisk(language) ?? seedEntries(for: language) ?? []
+        let loaded: [TerminologyEntry]
+        switch loadFromDisk(language) {
+        case .loaded(let disk): loaded = disk
+        case .missing, .unreadable: loaded = seedEntries(for: language) ?? []
+        }
         cache[language] = loaded
         return loaded
     }
 
     private func loadActive() {
         let loaded: [TerminologyEntry]
-        if let disk = loadFromDisk(activeLanguage) {
+        switch loadFromDisk(activeLanguage) {
+        case .loaded(let disk):
             loaded = disk
-        } else if let seed = seedEntries(for: activeLanguage) {
-            loaded = seed
-            writeToDisk(seed, language: activeLanguage)
-        } else {
-            loaded = []
+        case .missing, .unreadable(canWriteSeed: true):
+            if let seed = seedEntries(for: activeLanguage) {
+                loaded = seed
+                writeToDisk(seed, language: activeLanguage)
+            } else {
+                loaded = []
+            }
+        case .unreadable(canWriteSeed: false):
+            // Leaving the file in place because moving it aside failed; seed only in memory.
+            loaded = seedEntries(for: activeLanguage) ?? []
         }
         cache[activeLanguage] = loaded
         entries = loaded
     }
 
-    private func loadFromDisk(_ language: String) -> [TerminologyEntry]? {
+    private enum DiskLoad {
+        case missing
+        case loaded([TerminologyEntry])
+        case unreadable(canWriteSeed: Bool)
+    }
+
+    private func loadFromDisk(_ language: String) -> DiskLoad {
         let url = fileURL(for: language)
-        guard FileManager.default.fileExists(atPath: url.path),
-              let data = try? Data(contentsOf: url)
-        else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
         do {
-            return try JSONDecoder().decode([TerminologyEntry].self, from: data)
+            let data = try Data(contentsOf: url)
+            return .loaded(try JSONDecoder().decode([TerminologyEntry].self, from: data))
         } catch {
             // The next save would overwrite the user's dictionary: keep it beside.
-            let backup = url.appendingPathExtension("corrupt-\(Int(Date.now.timeIntervalSince1970))")
+            let base = "\(language).json.corrupt-\(Int(Date.now.timeIntervalSince1970))"
+            var backup = directory.appendingPathComponent(base)
+            var suffix = 2
+            while FileManager.default.fileExists(atPath: backup.path) {
+                backup = directory.appendingPathComponent("\(base)-\(suffix)")
+                suffix += 1
+            }
             do {
                 try FileManager.default.moveItem(at: url, to: backup)
                 pttLog("TerminologyStore: \(language).json doesn't decode (\(error)), moved to \(backup.lastPathComponent)")
+                return .unreadable(canWriteSeed: true)
             } catch {
                 pttLog("TerminologyStore: couldn't move aside undecodable \(language).json: \(error)")
+                return .unreadable(canWriteSeed: false)
             }
-            return nil
         }
     }
 

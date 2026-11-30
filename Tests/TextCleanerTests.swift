@@ -130,6 +130,22 @@ final class TextCleanerTests: XCTestCase {
 
     func test_collapsesRepeatedPhraseLoop() {
         XCTAssertEqual(TextCleaner.clean("открой файл открой файл открой файл"), "Открой файл.")
+        XCTAssertEqual(TextCleaner.clean("версия 2 версия 2 готова"), "Версия 2 готова.")
+        XCTAssertEqual(TextCleaner.clean("35 раз 35 раз подряд"), "35 раз подряд.")
+    }
+
+    func test_keepsWordBeforeHyphenatedWordStartingWithIt() {
+        XCTAssertEqual(TextCleaner.clean("что что что что-то не так"), "Что что-то не так.")
+        XCTAssertEqual(TextCleaner.clean("это что это что-то не так"), "Это что это что-то не так.")
+        let nonBreakingHyphen = String(UnicodeScalar(0x2011)!)
+        XCTAssertEqual(TextCleaner.clean("что что что что\(nonBreakingHyphen)то не так"),
+                       "Что что\(nonBreakingHyphen)то не так.")
+    }
+
+    func test_keepsDistinctDecimalNumbers() {
+        XCTAssertEqual(TextCleaner.clean("test at 2 test at 2.5"), "Test at 2 test at 2.5.")
+        XCTAssertEqual(TextCleaner.clean("выберите 1.5 кг 5 кг"), "Выберите 1.5 кг 5 кг.")
+        XCTAssertEqual(TextCleaner.clean("выберите 1,5 кг 5 кг"), "Выберите 1,5 кг 5 кг.")
     }
 
     func test_keepsDictatedParentheses() {

@@ -42,6 +42,35 @@ final class TerminologyStoreTests: XCTestCase {
         XCTAssertEqual(store.entries.map(\.canonical), ["New"])
     }
 
+    /// When moving an undecodable dictionary aside fails (e.g. read-only folder), seeding
+    /// must stay in memory so the original bytes on disk are not overwritten.
+    @MainActor
+    func test_undecodableFile_whenBackupMoveFails_isNotOverwrittenBySeed() throws {
+        let seedDir = tempDir()
+        let seedEntries = [TerminologyEntry(canonical: "SeedTerm", variants: [])]
+        let seedData = try JSONEncoder().encode(seedEntries)
+        try seedData.write(to: seedDir.appendingPathComponent("test-seed-ru.json"))
+        let seedBundle = try XCTUnwrap(Bundle(url: seedDir))
+
+        let dir = tempDir()
+        let target = dir.appendingPathComponent("ru.json")
+        let original = Data(#"[{"canonical":"UserTerm","variants":["юзер"]}]"#.utf8)
+        try original.write(to: target)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+        }
+
+        let store = TerminologyStore(directory: dir,
+                                     bundle: seedBundle,
+                                     defaultsBundlePrefix: "test-seed",
+                                     legacyFlatFile: nil,
+                                     initialLanguage: "ru")
+        XCTAssertEqual(store.entries.map(\.canonical), ["SeedTerm"])
+        XCTAssertEqual(try Data(contentsOf: target), original)
+    }
+
     @MainActor
     func test_restore_putsEntryBackAtItsPosition() {
         let store = newStore()
