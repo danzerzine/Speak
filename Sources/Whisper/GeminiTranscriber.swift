@@ -24,7 +24,8 @@ final class GeminiTranscriber {
                 wav: GeminiAPI.wav(trimmed),
                 model: model,
                 prompt: GeminiAPI.prompt(language: language, terms: terms, removeFillers: prefs.removeFillers),
-                apiKey: apiKey
+                apiKey: apiKey,
+                durationMs: durationMs
             ).trimmingCharacters(in: .whitespacesAndNewlines)
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             pttLog("finalize: gemini model=\(model.rawValue) text=\(logText(text)) dur=\(durationMs)ms request=\(ms)ms")

@@ -30,6 +30,12 @@ public enum TranscriptionFailure: Error, Equatable {
     case invalidAPIKey
     case quotaExceeded(daily: Bool, retryAfterSeconds: Int?)
     case unreachable
+    /// The request got no answer in time (`URLError.timedOut`).
+    case timedOut
+    /// The take is over Gemini's 20 MB upload limit: caught before uploading, or HTTP 413.
+    case audioTooLong
+    /// Gemini answered HTTP 200 but withheld the transcript (safety, recitation, prohibited content).
+    case blocked
     case serviceError(status: Int)
 
     /// Both lines are shown in the HUD pill, so keep them short.
@@ -42,6 +48,9 @@ public enum TranscriptionFailure: Error, Equatable {
         case .quotaExceeded(let daily, _):
             return daily ? "Gemini daily limit reached" : "Gemini rate limit reached"
         case .unreachable:           return "Gemini unreachable"
+        case .timedOut:              return "Gemini took too long"
+        case .audioTooLong:          return "Take too long for Gemini"
+        case .blocked:               return "Gemini blocked this take"
         case .serviceError(let status): return "Gemini error (HTTP \(status))"
         }
     }
@@ -59,14 +68,47 @@ public enum TranscriptionFailure: Error, Equatable {
             if let retry { return "Audio is kept. Retry in \(retry) s, or set up billing in AI Studio" }
             return "Audio is kept. Set up billing for the key in Google AI Studio"
         case .unreachable:          return "Audio is kept. Check your connection and retry from the menu"
+        case .timedOut:             return "Audio is kept. Retry from the menu, or dictate in shorter takes"
+        case .audioTooLong:         return "Dictate in shorter takes"
+        case .blocked:              return "Flagged by its content filter"
         case .serviceError:         return "Audio is kept. Retry from the menu in a moment"
         }
+    }
+
+    /// A request that threw before any HTTP response: only a timeout is told apart,
+    /// everything else (no route, DNS, TLS, dropped connection) counts as unreachable.
+    public static func transport(_ error: Error) -> TranscriptionFailure {
+        if let urlError = error as? URLError, urlError.code == .timedOut { return .timedOut }
+        return .unreachable
     }
 
     /// How long the HUD keeps the message up.
     public var displaySeconds: Double {
         if case .quotaExceeded = self { return 6 }
         return 4
+    }
+}
+
+/// Request limits for Gemini cloud transcription.
+public enum CloudLimits {
+    /// 20 s for a take of up to 20 s, then 0.5 s more per extra second of audio, capped at 90 s.
+    public static func requestTimeout(durationMs: Int) -> TimeInterval {
+        let seconds = Double(max(0, durationMs)) / 1000
+        return min(90, 20 + max(0, seconds - 20) * 0.5)
+    }
+
+    /// Gemini inline JSON request cap (20 MB decimal, safely below 20 MiB).
+    public static let maxGeminiUploadBytes = 20_000_000
+}
+
+/// Scrubs API keys (`sk-…`, `AIza…`) out of text bound for the log file.
+public enum LogRedaction {
+    private static let keyPattern = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9])(?:sk-|AIza)(?:[A-Za-z0-9_*\-]|…|\\u2026|\.\.\.)+"#)
+
+    public static func apiKeys(_ text: String) -> String {
+        keyPattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text),
+                                            withTemplate: "<redacted>")
     }
 }
 
@@ -165,7 +207,12 @@ public enum GeminiAPI {
             if reasons.contains("API_KEY_INVALID") || message.contains("API key not valid") {
                 return .invalidAPIKey
             }
+            if message.contains("payload size exceeds") {
+                return .audioTooLong
+            }
             return .serviceError(status: status)
+        case 413:
+            return .audioTooLong
         case 429:
             let quotaIDs = details
                 .flatMap { $0["violations"] as? [[String: Any]] ?? [] }
@@ -181,6 +228,32 @@ public enum GeminiAPI {
             return .serviceError(status: status)
         }
     }
+
+    /// Candidate `finishReason`s that mean the answer was withheld rather than finished.
+    static let blockingFinishReasons: Set<String> = [
+        "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY",
+    ]
+
+    /// Why an HTTP 200 carries no transcript, if it was blocked; nil for a normal stop (e.g. silence).
+    public static func blockReason(_ data: Data) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let reason = (json["promptFeedback"] as? [String: Any])?["blockReason"] as? String,
+           reason != "BLOCK_REASON_UNSPECIFIED" {
+            return reason
+        }
+        let finish = (json["candidates"] as? [[String: Any]])?.first?["finishReason"] as? String
+        return finish.flatMap { blockingFinishReasons.contains($0) ? $0 : nil }
+    }
+
+    /// The transcript of an HTTP 200. Empty means silence; throws `.blocked` when Gemini withheld it.
+    public static func transcript(_ data: Data) throws -> String {
+        let text = extractText(data)
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let reason = blockReason(data) {
+            pttLog("gemini response blocked: \(reason)")
+            throw TranscriptionFailure.blocked
+        }
+        return text
+    }
 }
 
 public enum GeminiKeyCheck: Equatable {
@@ -194,14 +267,20 @@ public struct GeminiClient: Sendable {
         self.session = session
     }
 
-    /// Throws `TranscriptionFailure`.
-    public func transcribe(wav: Data, model: GeminiModelID, prompt: String, apiKey: String) async throws -> String {
+    /// Throws `TranscriptionFailure`. `durationMs` is the length of the audio in `wav`.
+    public func transcribe(wav: Data, model: GeminiModelID, prompt: String, apiKey: String,
+                           durationMs: Int = 0) async throws -> String {
         var request = URLRequest(url: GeminiAPI.baseURL.appendingPathComponent("models/\(model.rawValue):generateContent"))
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = CloudLimits.requestTimeout(durationMs: durationMs)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        request.httpBody = try GeminiAPI.requestBody(model: model, prompt: prompt, wav: wav)
+        let body = try GeminiAPI.requestBody(model: model, prompt: prompt, wav: wav)
+        guard body.count <= CloudLimits.maxGeminiUploadBytes else {
+            pttLog("gemini request too large: \(body.count) bytes, not sent")
+            throw TranscriptionFailure.audioTooLong
+        }
+        request.httpBody = body
 
         for attempt in 0..<2 {
             let data: Data
@@ -209,12 +288,12 @@ public struct GeminiClient: Sendable {
             do {
                 (data, response) = try await session.data(for: request)
             } catch {
-                pttLog("gemini request failed: \(error)")
-                throw TranscriptionFailure.unreachable
+                pttLog("gemini request failed: \(LogRedaction.apiKeys("\(error)"))")
+                throw TranscriptionFailure.transport(error)
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 200 { return GeminiAPI.extractText(data) }
-            pttLog("gemini HTTP \(status): \(String(decoding: data.prefix(300), as: UTF8.self))")
+            if status == 200 { return try GeminiAPI.transcript(data) }
+            pttLog("gemini HTTP \(status): \(LogRedaction.apiKeys(String(decoding: data.prefix(300), as: UTF8.self)))")
             guard attempt == 0, GeminiAPI.isRetryable(status: status) else {
                 throw GeminiAPI.failure(status: status, body: data)
             }

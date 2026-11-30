@@ -122,4 +122,43 @@ final class GeminiAPITests: XCTestCase {
         XCTAssertFalse(GeminiAPI.isRetryable(status: 429))
         XCTAssertFalse(GeminiAPI.isRetryable(status: 400))
     }
+
+    // MARK: - HS-40: timeouts, upload limit, blocked responses, redaction
+
+    func test_requestTimeout_scalesWithDurationAndCapsAt90s() {
+        XCTAssertEqual(CloudLimits.requestTimeout(durationMs: 0), 20)
+        XCTAssertEqual(CloudLimits.requestTimeout(durationMs: 20_000), 20)
+        XCTAssertEqual(CloudLimits.requestTimeout(durationMs: 60_000), 40)
+        XCTAssertEqual(CloudLimits.requestTimeout(durationMs: 300_000), 90)
+    }
+
+    func test_transport_mapsTimedOutSeparatelyFromUnreachable() {
+        XCTAssertEqual(TranscriptionFailure.transport(URLError(.timedOut)), .timedOut)
+        XCTAssertEqual(TranscriptionFailure.transport(URLError(.notConnectedToInternet)), .unreachable)
+    }
+
+    func test_failure_maps413AndPayloadTooLargeToAudioTooLong() {
+        XCTAssertEqual(GeminiAPI.failure(status: 413, body: Data()), .audioTooLong)
+        let body = json(["error": ["code": 400, "message": "Request payload size exceeds the limit: 20971520 bytes."]])
+        XCTAssertEqual(GeminiAPI.failure(status: 400, body: body), .audioTooLong)
+    }
+
+    func test_transcript_throwsBlockedOnSafetyAndPromptFeedback_keepsSilenceEmpty() throws {
+        let promptBlocked = json(["promptFeedback": ["blockReason": "SAFETY"]])
+        XCTAssertThrowsError(try GeminiAPI.transcript(promptBlocked)) { err in
+            XCTAssertEqual(err as? TranscriptionFailure, .blocked)
+        }
+        let finishBlocked = json(["candidates": [["finishReason": "RECITATION"]]])
+        XCTAssertThrowsError(try GeminiAPI.transcript(finishBlocked)) { err in
+            XCTAssertEqual(err as? TranscriptionFailure, .blocked)
+        }
+        let silence = json(["candidates": [["finishReason": "STOP", "content": ["parts": [["text": ""]]]]]])
+        XCTAssertEqual(try GeminiAPI.transcript(silence), "")
+    }
+
+    func test_logRedaction_scrubsAPIKeysOnly() {
+        XCTAssertEqual(LogRedaction.apiKeys("Rejected AIzaSyB1234567890_abc-xyz"), "Rejected <redacted>")
+        XCTAssertEqual(LogRedaction.apiKeys("Invalid sk-proj-abc123...xyz"), "Invalid <redacted>")
+        XCTAssertEqual(LogRedaction.apiKeys("task-force ready"), "task-force ready")
+    }
 }
