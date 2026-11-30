@@ -171,43 +171,46 @@ public final class PreferencesStore: ObservableObject {
     }
 
     private static let geminiKeyAccount = "gemini-api-key"
-    /// Read once from the Keychain, then served from memory: finalize asks on every dictation.
-    private var cachedGeminiKey: String??
+    /// Read once from the Keychain off the main thread, then served from memory (HS-54).
+    private let geminiKeyStore = GeminiKeyStore(account: geminiKeyAccount, keychain: SystemKeychain())
 
-    public var geminiAPIKey: String? {
-        get {
-            if let cached = cachedGeminiKey { return cached }
-            // A failed read isn't cached: the next dictation asks the Keychain again.
-            do {
-                let key = try Keychain.read(Self.geminiKeyAccount)
-                cachedGeminiKey = .some(key)
-                return key
-            } catch {
-                return nil
-            }
-        }
-        set { saveGeminiAPIKey(newValue) }
+    /// Reads the Keychain the first time, off the calling thread: a dictation waits for
+    /// the password prompt without blocking the main run loop (and the event tap on it).
+    public func geminiAPIKeyLoadingInBackground() async -> String? {
+        await geminiKeyStore.keyLoadingInBackground()
     }
 
-    /// False when the Keychain refused the key: nothing is cached, so the app
-    /// doesn't work this session and then lose the key at relaunch.
+    /// Already-loaded key, or nil while loading / unavailable. Never touches the Keychain
+    /// on the main thread; pair with `warmGeminiAPIKey()` in views.
+    public var loadedGeminiAPIKey: String? { geminiKeyStore.loadedKey() }
+
+    public var hasLoadedGeminiKey: Bool { loadedGeminiAPIKey?.isEmpty == false }
+
+    public var geminiKeyAvailability: GeminiKeyStore.Availability { geminiKeyStore.availability }
+
+    public var geminiKeyUnavailable: Bool { geminiKeyAvailability == .unavailable }
+
+    /// Warms the Keychain cache off the main thread; notifies observers on main when done.
+    public func warmGeminiAPIKey() {
+        geminiKeyStore.loadInBackground(retry: false) { [weak self] _ in
+            Task { @MainActor in self?.objectWillChange.send() }
+        }
+    }
+
+    /// Retries reading the Keychain after a denied prompt, off the main thread.
+    public func reloadGeminiAPIKey() {
+        geminiKeyStore.loadInBackground(retry: true) { [weak self] _ in
+            Task { @MainActor in self?.objectWillChange.send() }
+        }
+        objectWillChange.send()
+    }
+
+    /// False when the Keychain is unavailable or refused the write.
     @discardableResult
     public func saveGeminiAPIKey(_ newValue: String?) -> Bool {
         objectWillChange.send()
-        if let newValue, !newValue.isEmpty {
-            guard Keychain.set(newValue, for: Self.geminiKeyAccount) else {
-                cachedGeminiKey = nil
-                return false
-            }
-            cachedGeminiKey = .some(newValue)
-        } else {
-            Keychain.delete(Self.geminiKeyAccount)
-            cachedGeminiKey = .some(nil)
-        }
-        return true
+        return geminiKeyStore.setKey(newValue)
     }
-
-    public var hasGeminiKey: Bool { geminiAPIKey?.isEmpty == false }
 
     /// The redesign made "glass capsule under the icon" the default. Installs from
     /// before it keep what they had: the black pill at the bottom of the screen.

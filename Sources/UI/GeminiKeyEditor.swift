@@ -23,7 +23,8 @@ final class GeminiKeyModel {
 
     func save() {
         let key = trimmed
-        guard !key.isEmpty, check != .checking else { return }
+        guard !key.isEmpty, check != .checking,
+              PreferencesStore.shared.geminiKeyAvailability == .loaded else { return }
         check = .checking
         Task { @MainActor in
             switch await GeminiClient().check(apiKey: key) {
@@ -55,40 +56,66 @@ struct GeminiKeyRow: View {
     @ObservedObject private var prefs = PreferencesStore.shared
     @State private var model = GeminiKeyModel()
 
+    private var isLoading: Bool {
+        prefs.geminiKeyAvailability == .notLoaded || prefs.geminiKeyAvailability == .loading
+    }
+
     var body: some View {
-        if let key = prefs.geminiAPIKey, !key.isEmpty {
-            LabeledContent {
-                HStack(spacing: DS.s2) {
-                    Text(GeminiKeyModel.masked(key))
-                        .font(.system(size: 12, design: .monospaced))
+        Group {
+            if isLoading {
+                LabeledContent {
+                    Text("Reading Keychain…")
+                        .font(DS.callout)
                         .foregroundStyle(.secondary)
-                    Button("Remove") { prefs.geminiAPIKey = nil }
+                } label: {
+                    RowLabel("API key", "Stored in Keychain")
                 }
-            } label: {
-                RowLabel("API key", "Verified with Google · stored in Keychain")
-            }
-        } else {
-            LabeledContent {
-                HStack(spacing: DS.s2) {
-                    SecureField("Paste your key", text: $model.draft)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 180)
-                        .onSubmit(model.save)
-                    Button(model.check == .checking ? "Checking…" : "Save", action: model.save)
-                        .disabled(model.trimmed.isEmpty || model.check == .checking)
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("API key")
-                    if let problem = model.problem {
-                        Text(problem).font(DS.callout).foregroundStyle(DS.tally)
-                    } else {
-                        Link("Get a key in Google AI Studio", destination: GeminiKeyModel.keyPageURL)
+            } else if prefs.geminiKeyUnavailable {
+                LabeledContent {
+                    Button("Try again") { prefs.reloadGeminiAPIKey() }
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("API key")
+                        Text("Keychain access was denied — allow access to read or save your key")
                             .font(DS.callout)
+                            .foregroundStyle(DS.tally)
+                    }
+                }
+            } else if let key = prefs.loadedGeminiAPIKey, !key.isEmpty {
+                LabeledContent {
+                    HStack(spacing: DS.s2) {
+                        Text(GeminiKeyModel.masked(key))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        Button("Remove") { prefs.saveGeminiAPIKey(nil) }
+                    }
+                } label: {
+                    RowLabel("API key", "Verified with Google · stored in Keychain")
+                }
+            } else {
+                LabeledContent {
+                    HStack(spacing: DS.s2) {
+                        SecureField("Paste your key", text: $model.draft)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 180)
+                            .onSubmit(model.save)
+                        Button(model.check == .checking ? "Checking…" : "Save", action: model.save)
+                            .disabled(model.trimmed.isEmpty || model.check == .checking)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("API key")
+                        if let problem = model.problem {
+                            Text(problem).font(DS.callout).foregroundStyle(DS.tally)
+                        } else {
+                            Link("Get a key in Google AI Studio", destination: GeminiKeyModel.keyPageURL)
+                                .font(DS.callout)
+                        }
                     }
                 }
             }
         }
+        .onAppear { prefs.warmGeminiAPIKey() }
     }
 }
 
@@ -97,13 +124,29 @@ struct GeminiKeyField: View {
     @ObservedObject private var prefs = PreferencesStore.shared
     @State private var model = GeminiKeyModel()
 
+    private var isLoading: Bool {
+        prefs.geminiKeyAvailability == .notLoaded || prefs.geminiKeyAvailability == .loading
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let key = prefs.geminiAPIKey, !key.isEmpty {
+            if isLoading {
+                Text("Reading Keychain…")
+                    .font(DS.callout)
+                    .foregroundStyle(.secondary)
+            } else if prefs.geminiKeyUnavailable {
+                HStack(spacing: 6) {
+                    Text("Keychain access was denied.")
+                        .foregroundStyle(DS.tally)
+                    Button("Try again") { prefs.reloadGeminiAPIKey() }
+                        .buttonStyle(.link)
+                }
+                .font(DS.callout)
+            } else if let key = prefs.loadedGeminiAPIKey, !key.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.ok)
                     Text("Key \(GeminiKeyModel.masked(key)) verified").foregroundStyle(.secondary)
-                    Button("Remove") { prefs.geminiAPIKey = nil }.buttonStyle(.link)
+                    Button("Remove") { prefs.saveGeminiAPIKey(nil) }.buttonStyle(.link)
                 }
                 .font(DS.callout)
             } else {
@@ -124,5 +167,6 @@ struct GeminiKeyField: View {
                 .font(DS.callout)
             }
         }
+        .onAppear { prefs.warmGeminiAPIKey() }
     }
 }

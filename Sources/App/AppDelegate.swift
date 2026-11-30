@@ -150,6 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // never needs the ~1.5 GB Whisper model in memory.
         if prefs.engineChosen, prefs.engine == .whisper {
             loadModel(prefs.modelID)
+        } else if prefs.engineChosen, prefs.engine == .gemini {
+            prefs.warmGeminiAPIKey()
         }
 
         NSApp.servicesProvider = self
@@ -270,7 +272,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if engineChanged {
             appliedEngine = prefs.engine
             pttLog("Engine switched to \(prefs.engine.rawValue)")
-            if prefs.engine == .gemini { engine.unloadWhisper() }
+            if prefs.engine == .gemini {
+                engine.unloadWhisper()
+                // Ask for Keychain access now, off main, not inside the first dictation.
+                prefs.warmGeminiAPIKey()
+            }
         }
         guard prefs.engine == .whisper else { return }
         if engineChanged || prefs.modelID != appliedModelID {

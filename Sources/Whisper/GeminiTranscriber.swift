@@ -7,7 +7,7 @@ final class GeminiTranscriber {
 
     func transcribe(_ trimmed: [Float], durationMs: Int) async -> TranscriptionResult {
         let prefs = PreferencesStore.shared
-        guard let apiKey = prefs.geminiAPIKey, !apiKey.isEmpty else {
+        guard let apiKey = await prefs.geminiAPIKeyLoadingInBackground(), !apiKey.isEmpty else {
             pttLog("finalize: no Gemini API key")
             return .failed(.missingAPIKey)
         }

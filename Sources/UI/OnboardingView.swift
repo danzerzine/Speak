@@ -285,7 +285,7 @@ struct OnboardingView: View {
     private var canContinue: Bool {
         switch step {
         case .welcome:     return true
-        case .engine:      return choice == .whisper || prefs.hasGeminiKey
+        case .engine:      return choice == .whisper || prefs.hasLoadedGeminiKey
         case .permissions: return requiredAllowed
         case .tryIt:       return true
         }
