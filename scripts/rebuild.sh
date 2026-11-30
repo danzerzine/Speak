@@ -8,6 +8,30 @@ if command -v xcodegen >/dev/null 2>&1; then
   xcodegen generate >/dev/null
 fi
 
+# External Xcode fallback when active developer dir is CommandLineTools.
+if [[ -z "${DEVELOPER_DIR:-}" ]] && ! xcodebuild -version >/dev/null 2>&1; then
+  for dev in /Volumes/*/Xcode/Xcode*.app/Contents/Developer; do
+    if [[ -d "$dev" ]]; then
+      export DEVELOPER_DIR="$dev"
+      break
+    fi
+  done
+fi
+
+# Offload DerivedData and SwiftPM caches to external SSD when mounted.
+CACHE_FLAGS=()
+if [[ -z "${SPEAK_LOCAL_BUILD:-}" && -d /Volumes/250GB-SSD-DATA && -w /Volumes/250GB-SSD-DATA ]]; then
+  CACHE_ROOT="/Volumes/250GB-SSD-DATA/cache/Speak"
+  DERIVED_DATA="$CACHE_ROOT/DerivedData"
+  mkdir -p "$DERIVED_DATA" "$CACHE_ROOT/SourcePackages" "$CACHE_ROOT/swiftpm-cache"
+  CACHE_FLAGS=(
+    -clonedSourcePackagesDirPath "$CACHE_ROOT/SourcePackages"
+    -packageCachePath "$CACHE_ROOT/swiftpm-cache"
+  )
+else
+  DERIVED_DATA="build"
+fi
+
 # Build. Release keeps dictated text out of Speak.log (only its length is
 # logged); CONFIG=Debug ./scripts/rebuild.sh logs the text for debugging. -O makes
 # FluidAudio's term rescoring ~5x faster (≈60 ms instead of ≈290 ms per phrase).
@@ -18,7 +42,7 @@ JOBS=$(( $(sysctl -n hw.ncpu) / 2 ))
 ACTIONS="build"
 if [[ -n "${CLEAN:-}" ]]; then ACTIONS="clean build"; fi
 taskpolicy -b xcodebuild -project Speak.xcodeproj -scheme Speak -configuration "$CONFIG" \
-  -derivedDataPath build -jobs "$JOBS" \
+  -derivedDataPath "$DERIVED_DATA" ${CACHE_FLAGS[@]+"${CACHE_FLAGS[@]}"} -jobs "$JOBS" \
   SWIFT_OPTIMIZATION_LEVEL=-O \
   $ACTIONS 2>&1 | tail -5
 
@@ -26,7 +50,7 @@ taskpolicy -b xcodebuild -project Speak.xcodeproj -scheme Speak -configuration "
 pkill -x Speak 2>/dev/null || true
 pkill -x HoldSpeak 2>/dev/null || true
 
-APP_SRC="build/Build/Products/$CONFIG/Speak.app"
+APP_SRC="$DERIVED_DATA/Build/Products/$CONFIG/Speak.app"
 APP_DST="/Applications/Speak.app"
 
 rm -rf "$APP_DST" /Applications/HoldSpeak.app
