@@ -19,10 +19,11 @@ public final class HotkeyMonitor {
     private var holdBinding: HotkeyBinding?
     /// Copy of the keyDown a `.key` hold swallowed; re-posted if the press turns out to be a tap.
     private var swallowedKeyDown: CGEvent?
-    /// Polls physical HID key state while a hold is active so a lost key-up (sleep, secure input)
-    /// ends the hold instead of recording forever.
+    /// Polls live session key/modifier state while a hold is active so a lost key-up
+    /// (sleep, secure input) ends the hold instead of recording forever.
     private var pollTimer: Timer?
-    var isKeyDown: (CGKeyCode) -> Bool = { CGEventSource.keyState(.hidSystemState, key: $0) }
+    var isKeyDown: (CGKeyCode) -> Bool = { CGEventSource.keyState(.combinedSessionState, key: $0) }
+    var modifierFlags: () -> UInt64 = { CGEventSource.flagsState(.combinedSessionState).rawValue }
     var pollInterval: TimeInterval = 0.25
 
     /// Marks events this monitor re-posts (and the text TextInserter types) so the tap lets them through.
@@ -198,12 +199,21 @@ public final class HotkeyMonitor {
         }
     }
 
-    private func checkKeyStillDown() {
+    func checkKeyStillDown() {
         guard let binding = holdBinding else { pollTimer?.invalidate(); pollTimer = nil; return }
-        guard let code = binding.physicalKeyCode else { return }
-        if !isKeyDown(code) {
-            pttLog("HotkeyMonitor: key-up missed for keyCode=\(code) — ending hold")
-            endOrCancel()
+        switch binding.kind {
+        case .modifier:
+            let flags = modifierFlags()
+            if (flags & binding.deviceBit) == 0 {
+                pttLog("HotkeyMonitor: key-up missed for \(binding.label) (flags=0x\(String(flags, radix: 16))) — ending hold")
+                endOrCancel()
+            }
+        case .key:
+            let code = CGKeyCode(binding.keyCode)
+            if !isKeyDown(code) {
+                pttLog("HotkeyMonitor: key-up missed for \(binding.label) (keyCode=\(code)) — ending hold")
+                endOrCancel()
+            }
         }
     }
 

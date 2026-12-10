@@ -142,7 +142,10 @@ final class HotkeyMonitorTests: XCTestCase {
     func test_modifierHold_survivesPollWhenHidKeyStateIsFalse() {
         let monitor = makeMonitor()
         monitor.pollInterval = 0.02
+        // Simulates Karabiner / remapped Right Option where CGEventSource.keyState returns false
+        // while the modifier flag itself is still held in the session.
         monitor.isKeyDown = { _ in false }
+        monitor.modifierFlags = { 0x00080000 | 0x40 }
         var events: [HotkeyMonitor.Event] = []
         let sub = monitor.events.sink { events.append($0) }
         defer { sub.cancel(); monitor.stop() }
@@ -153,6 +156,44 @@ final class HotkeyMonitorTests: XCTestCase {
         wait(for: [exp], timeout: 1.0)
 
         XCTAssertEqual(events, [.startHold])
+    }
+
+    func test_modifierHold_pollEndsHoldWhenDeviceBitClears() {
+        let monitor = makeMonitor()
+        monitor.pollInterval = 0
+        var liveFlags: UInt64 = 0x00080000 | 0x40
+        monitor.modifierFlags = { liveFlags }
+        var events: [HotkeyMonitor.Event] = []
+        let sub = monitor.events.sink { events.append($0) }
+        defer { sub.cancel(); monitor.stop() }
+
+        _ = monitor.handle(event: flags(liveFlags), type: .flagsChanged, binding: rightOption)
+        monitor.checkKeyStillDown()
+        XCTAssertEqual(events, [.startHold])
+
+        // Holding only Left Option (0x20) does not keep a Right Option (0x40) hold alive.
+        liveFlags = 0x00080000 | 0x20
+        monitor.checkKeyStillDown()
+        XCTAssertEqual(events, [.startHold, .cancelHold])
+    }
+
+    func test_keyHold_pollEndsHoldWhenKeyReleased() {
+        let monitor = makeMonitor()
+        monitor.pollInterval = 0
+        var spaceDown = true
+        monitor.isKeyDown = { $0 == CGKeyCode(kVK_Space) && spaceDown }
+        var events: [HotkeyMonitor.Event] = []
+        let sub = monitor.events.sink { events.append($0) }
+        defer { sub.cancel(); monitor.stop() }
+
+        _ = monitor.handleKey(event: key(kVK_Space, down: true, flags: .maskAlternate),
+                              type: .keyDown, binding: optSpace)
+        monitor.checkKeyStillDown()
+        XCTAssertEqual(events, [.startHold])
+
+        spaceDown = false
+        monitor.checkKeyStillDown()
+        XCTAssertEqual(events, [.startHold, .cancelHold])
     }
 }
 
