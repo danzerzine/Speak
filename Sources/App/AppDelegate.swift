@@ -383,6 +383,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if case AudioRecorderError.stalled = error {
                     self.showMessage(.error, "Microphone not responding",
                                      "Audio was reset. Hold the key and try again", seconds: 4)
+                } else if case AudioRecorderError.lidClosedNoMic = error {
+                    self.showMessage(.error, TranscriptionFailure.lidClosedNoMic.title,
+                                     TranscriptionFailure.lidClosedNoMic.body,
+                                     seconds: TranscriptionFailure.lidClosedNoMic.displaySeconds)
                 } else if case AudioRecorderError.noInputDevice = error {
                     self.showMessage(.error, "No microphone found",
                                      "Connect a microphone and try again", seconds: 4)
@@ -497,7 +501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if current { status.phase = .idle }
         switch outcome {
         case .failed(let failure):
-            if !samples.isEmpty {
+            if !samples.isEmpty, failure != .noMicSignal {
                 failedSamples = samples
                 popoverVM.failedDictation = .init(title: failure.title, seconds: samples.count / 16_000)
                 status.lastDictationFailed = true

@@ -28,6 +28,10 @@ public enum TranscriptionFailure: Error, Equatable {
     case localEngineFailed
     /// A held take ended with zero captured audio samples.
     case noAudioCaptured
+    /// The whole take was exact zeros; no engine was asked.
+    case noMicSignal
+    /// Nothing was recorded: see `InputRoute.lidClosedNoMic`.
+    case lidClosedNoMic
     case missingAPIKey
     case invalidAPIKey
     case quotaExceeded(daily: Bool, retryAfterSeconds: Int?)
@@ -46,6 +50,8 @@ public enum TranscriptionFailure: Error, Equatable {
         case .whisperModelNotReady:  return "Local model not ready"
         case .localEngineFailed:     return "Local model failed"
         case .noAudioCaptured:       return "No audio captured"
+        case .noMicSignal:           return "Microphone gave no signal"
+        case .lidClosedNoMic:        return "Lid closed · built-in mic is off"
         case .missingAPIKey:         return "No Gemini API key"
         case .invalidAPIKey:         return "Gemini rejected the API key"
         case .quotaExceeded(let daily, _):
@@ -64,6 +70,8 @@ public enum TranscriptionFailure: Error, Equatable {
         case .whisperModelNotReady: return "Still loading, or download it in Settings → Recognition"
         case .localEngineFailed:    return "Audio is kept. Retry from the menu"
         case .noAudioCaptured:      return "Check the microphone in Settings → Recognition"
+        case .noMicSignal:          return "Check the microphone in Settings → Recognition"
+        case .lidClosedNoMic:       return "Connect a wired mic"
         case .missingAPIKey:        return "Audio is kept. Add the key in Settings → Recognition"
         case .invalidAPIKey:        return "Audio is kept. Check the key in Settings → Recognition"
         // A key without billing runs on the free tier: a couple dozen requests a day.
