@@ -27,7 +27,8 @@ final class OverlayWindow {
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
         panel.isFloatingPanel = true
-        panel.level = .statusBar
+        // .floating and .statusBar sit below native full-screen Spaces; .screenSaver stays above.
+        panel.level = .screenSaver
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
