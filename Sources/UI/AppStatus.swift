@@ -127,9 +127,10 @@ enum EngineText {
             .replacingOccurrences(of: "Shift", with: "⇧")
     }
 
-    /// "Right ⌥ Option" for the shortcut recorder.
+    /// "Right ⌥ Option" for a single modifier; compact "Left ⌃ + Left ⌥" for a combo.
     static func keycap(_ b: HotkeyBinding) -> String {
         guard b.kind == .modifier else { return b.label }
+        if b.label.contains(" + ") { return short(b) }
         let side = b.label.split(separator: " ").first.map(String.init) ?? ""
         let name = b.label.split(separator: " ").dropFirst().joined(separator: " ")
         let sym = short(b).split(separator: " ").last.map(String.init) ?? ""

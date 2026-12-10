@@ -12,10 +12,13 @@ final class HotkeyCapture {
     private(set) var target: Bool?
     @ObservationIgnored private var monitor: Any?
 
-    func start(second: Bool, handler: @escaping (NSEvent) -> NSEvent?) {
+    func start(second: Bool,
+               keyDownHook: @escaping (UInt16, UInt64) -> Bool,
+               handler: @escaping (NSEvent) -> NSEvent?) {
         stop()
         target = second
         HotkeyMonitor.isPaused = true
+        HotkeyMonitor.recorderKeyDown = keyDownHook
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: handler)
     }
 
@@ -28,6 +31,7 @@ final class HotkeyCapture {
     private func stop() {
         if let m = monitor { NSEvent.removeMonitor(m) }
         monitor = nil
+        HotkeyMonitor.recorderKeyDown = nil
         guard target != nil else { return }
         target = nil
         HotkeyMonitor.isPaused = false
@@ -40,8 +44,9 @@ struct HotkeyRecorderView: View {
     /// Edits the second hotkey instead of the first.
     var second = false
     private var recording: Bool { capture.target == second }
-    @State private var previousDeviceBits: UInt64 = 0
+    @State private var pressedBits: UInt64 = 0
     @State private var rejected = false
+    private static let deviceMask: UInt64 = 0x207F
 
     var body: some View {
         VStack(alignment: .trailing, spacing: DS.s1) {
@@ -72,6 +77,9 @@ struct HotkeyRecorderView: View {
             }
         }
         .onDisappear { stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if recording { stop() }
+        }
     }
 
     private var binding: HotkeyBinding {
@@ -85,16 +93,31 @@ struct HotkeyRecorderView: View {
 
     private func start() {
         rejected = false
-        previousDeviceBits = UInt64(NSEvent.modifierFlags.rawValue) & 0xFFFF
-        capture.start(second: second) { event in
-            if let b = bindingFrom(event) {
-                binding = b
+        pressedBits = 0
+        // Some chords (e.g. Ctrl+`) never reach the app as NSEvents but are visible to the
+        // event tap, so keyDown is also fed from there.
+        capture.start(second: second, keyDownHook: { keyCode, flags in
+            // Cmd+Tab must reach the app switcher; cancel now, or the Cmd release
+            // (still delivered to us before the switch) would record Left Command.
+            if Int(keyCode) == kVK_Tab && flags & 0x00100000 != 0 {
                 stop()
-                return nil
+                return false
+            }
+            commit(bindingFrom(keyCode: keyCode, flags: flags, isKeyDown: true))
+            return true
+        }, handler: { event in
+            if let cg = event.cgEvent {
+                commit(bindingFrom(keyCode: event.keyCode, flags: cg.flags.rawValue, isKeyDown: event.type == .keyDown))
             }
             // Swallow keys while recording so they don't reach other controls.
             return nil
-        }
+        })
+    }
+
+    private func commit(_ newBinding: HotkeyBinding?) {
+        guard recording, let newBinding else { return }
+        binding = newBinding
+        stop()
     }
 
     private func stop() {
@@ -107,31 +130,29 @@ struct HotkeyRecorderView: View {
             .contains(Int(kc))
     }
 
-    private func bindingFrom(_ event: NSEvent) -> HotkeyBinding? {
-        guard let cg = event.cgEvent else { return nil }
-        let flags = cg.flags.rawValue
-        if event.type == .keyDown {
+    private func bindingFrom(keyCode: UInt16, flags: UInt64, isKeyDown: Bool) -> HotkeyBinding? {
+        if isKeyDown {
             // Escape alone cancels.
-            if Int(event.keyCode) == kVK_Escape && (flags & HotkeyBinding.allGeneralMods) == 0 {
+            if Int(keyCode) == kVK_Escape && (flags & HotkeyBinding.allGeneralMods) == 0 {
                 stop()
                 return nil
             }
             let mods = flags & HotkeyBinding.allGeneralMods
             // Shift alone doesn't count: ⇧A still types a letter.
-            guard mods & ~0x00020000 != 0 || Self.isFunctionKey(event.keyCode) else {
+            guard mods & ~0x00020000 != 0 || Self.isFunctionKey(keyCode) else {
+                pressedBits = 0
                 rejected = true
                 return nil
             }
             rejected = false
-            return .key(keyCode: event.keyCode, mods: mods)
+            return .key(keyCode: keyCode, mods: mods)
         } else {
-            let current = flags & 0xFFFF
-            let newBits = current & ~previousDeviceBits
-            previousDeviceBits = current
-            guard newBits != 0 else { return nil }
-            // Pick lowest single bit.
-            let bit = newBits & (~newBits + 1)
-            return HotkeyBinding.modifier(deviceBit: bit)
+            // Collect every modifier pressed; commit once all are released.
+            let current = flags & Self.deviceMask
+            pressedBits |= current
+            guard current == 0, pressedBits != 0 else { return nil }
+            rejected = false
+            return HotkeyBinding.modifier(deviceBits: pressedBits)
         }
     }
 }

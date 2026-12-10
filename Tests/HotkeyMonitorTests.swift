@@ -195,6 +195,37 @@ final class HotkeyMonitorTests: XCTestCase {
         monitor.checkKeyStillDown()
         XCTAssertEqual(events, [.startHold, .cancelHold])
     }
+
+    func test_modifierCombo_binding() {
+        let b = HotkeyBinding.modifier(deviceBits: 0x21)!
+        XCTAssertEqual(b.deviceBit, 0x21)
+        XCTAssertEqual(b.mods, 0x000C0000)
+        XCTAssertEqual(b.label, "Left Control + Left Option")
+    }
+
+    func test_modifierCombo_startsOnlyWhenAllHeld_andPollEndsWhenOneReleases() {
+        let monitor = makeMonitor()
+        monitor.pollInterval = 0
+        var liveFlags: UInt64 = 0x00040000 | 0x00080000 | 0x21
+        monitor.modifierFlags = { liveFlags }
+        var events: [HotkeyMonitor.Event] = []
+        let sub = monitor.events.sink { events.append($0) }
+        defer { sub.cancel(); monitor.stop() }
+        let combo = HotkeyBinding.modifier(deviceBits: 0x21)!
+
+        monitor.handleModifier(event: flags(0x00040000 | 0x01), binding: combo)
+        XCTAssertTrue(events.isEmpty)
+        monitor.handleModifier(event: flags(liveFlags), binding: combo)
+        XCTAssertEqual(events, [.startHold])
+
+        monitor.checkKeyStillDown()
+        XCTAssertEqual(events, [.startHold])
+
+        // Releasing one modifier of the combo ends the hold on poll too.
+        liveFlags = 0x00040000 | 0x01
+        monitor.checkKeyStillDown()
+        XCTAssertEqual(events, [.startHold, .cancelHold])
+    }
 }
 
 final class TextInserterTests: XCTestCase {
