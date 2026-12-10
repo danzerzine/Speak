@@ -4,6 +4,16 @@
     <title>Speak!</title>
     <link>https://danzerzine.github.io/Speak/</link>
     <item>
+      <title>Speak! 0.3.8</title>
+      <pubDate>Thu, 10 Dec 2026 17:48:59 GMT</pubDate>
+      <sparkle:version>207</sparkle:version>
+      <sparkle:shortVersionString>0.3.8</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/danzerzine/Speak/releases/tag/v0.3.8</sparkle:fullReleaseNotesLink>
+      <description><![CDATA[<ul><li>Fixed modifier hotkeys (such as Right Option) cancelling mid-hold when keys are remapped through Karabiner or macOS.</li><li>Shortcuts can now use multi-modifier combinations (for example Control + Option) and chords like Ctrl+`.</li><li>The recording HUD now stays visible over native full-screen apps.</li><li>With a MacBook lid closed, Speak automatically switches from the built-in mic to a wired microphone, and warns when a microphone delivers no signal.</li></ul>]]></description>
+      <enclosure url="https://github.com/danzerzine/Speak/releases/download/v0.3.8/Speak-0.3.8.dmg" sparkle:edSignature="z4s6/A5dUFyQXBa3e82PM9MmGT+eDjhUDbio021xiKrhM8jdoDulGcBM8rsPmwjf0MjRM+S+ozMSNizYT0b/Bw==" length="17658879" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Speak! 0.3.7</title>
       <pubDate>Mon, 30 Nov 2026 12:28:06 GMT</pubDate>
       <sparkle:version>201</sparkle:version>
