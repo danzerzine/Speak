@@ -139,11 +139,20 @@ final class HotkeyMonitorTests: XCTestCase {
         XCTAssertEqual(events, [.startHold])
     }
 
-    func test_modifierBindings_resolvePhysicalKeyCodesForHIDPoll() {
-        XCTAssertEqual(HotkeyBinding.rightOption.physicalKeyCode, CGKeyCode(kVK_RightOption))
-        XCTAssertEqual(HotkeyBinding.rightCommand.physicalKeyCode, CGKeyCode(kVK_RightCommand))
-        XCTAssertNotEqual(HotkeyBinding.rightOption.physicalKeyCode, 0)
-        XCTAssertEqual(HotkeyBinding.key(keyCode: 49, mods: 0x00080000).physicalKeyCode, 49)
+    func test_modifierHold_survivesPollWhenHidKeyStateIsFalse() {
+        let monitor = makeMonitor()
+        monitor.pollInterval = 0.02
+        monitor.isKeyDown = { _ in false }
+        var events: [HotkeyMonitor.Event] = []
+        let sub = monitor.events.sink { events.append($0) }
+        defer { sub.cancel(); monitor.stop() }
+
+        _ = monitor.handle(event: flags(0x00080000 | 0x40), type: .flagsChanged, binding: rightOption)
+        let exp = expectation(description: "poll tick elapsed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { exp.fulfill() }
+        wait(for: [exp], timeout: 1.0)
+
+        XCTAssertEqual(events, [.startHold])
     }
 }
 
